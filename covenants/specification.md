@@ -2,7 +2,7 @@
 title: Account Covenants
 description: Third-party rights over account assets that survive changes of control, keys and wallet code
 author: Matthias Hauser (@0x2kNJ)
-discussions-to: to be added
+discussions-to: https://ethereum-magicians.org/t/pre-erc-account-covenants-that-survive-key-and-wallet-changes/30899
 status: Draft
 type: Standards Track
 category: ERC
