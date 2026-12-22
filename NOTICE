@@ -1,0 +1,13 @@
+Account Covenants
+Copyright (c) 2026 Matthias Hauser
+
+The files in leanaccount-v5/ import and are tested against LeanAccount
+(https://github.com/kassandraoftroy/lean-account), MIT License,
+Copyright (c) 2026 Nicolas Consigny. Its source is not copied into this
+repository. leanaccount-v5/run.py downloads these commits for testing:
+
+  4b850eee1656abe5b802fdb51ddddc6e9e19b7ca  pull request 24
+  6c262deb0d65c50765366a52cab713c2c016ae49  pull request 25
+  c7b41de06c2dd47e38de9a50174bd767f01b182c  dependency revisions
+
+Libraries in lib/ are Git submodules under their own licenses.

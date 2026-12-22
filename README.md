@@ -1,0 +1,108 @@
+# Account Covenants
+
+[![test](https://github.com/0x2kNJ/account-covenants/actions/workflows/test.yml/badge.svg)](https://github.com/0x2kNJ/account-covenants/actions/workflows/test.yml)
+
+A proposed Ethereum standard for financial rights that an account grants to third parties and cannot discharge alone. The rights stay enforceable when the account's controller, signing keys or wallet code change.
+
+Status: pre-ERC draft with experimental code. No ERC number has been requested. The code is not audited.
+
+## What a covenant does
+
+Authorization decides who can act for an account. A covenant gives someone else a right over assets the account keeps. The holder can use those assets within the agreed limits, and the beneficiary can exercise the right without the holder's approval.
+
+An account that supports covenants:
+
+- lists its open rights and what is committed to each;
+- refuses actions that would remove committed assets;
+- lets the beneficiary collect, and lets anyone pay the obligation in full;
+- keeps every open right when control, keys or code change;
+- refuses new code that its succession policy does not accept, and leaves key rotation available.
+
+Support is optional. Once no right is open, ordinary migration resumes.
+
+```mermaid
+flowchart LR
+    H[Account holder] -->|grants| R(Open right)
+    R -->|beneficiary collects| X[Exercised]
+    R -->|anyone pays| S[Settled]
+    R -->|beneficiary gives up| L[Released]
+    R -->|time runs out| E[Expired]
+    C[New owner or new key] -->|right stays open| R
+    W[New wallet code] -->|only if the succession policy accepts it| R
+```
+
+## Documents
+
+- [Specification](covenants/specification.md)
+- [Candidate interface](reference/src/IAccountCovenants.sol)
+- [Related work](covenants/prior-art.md), including when an escrow is enough
+- [Proposal overview](https://app.notion.com/p/Enforceable-commitments-in-programmable-Ethereum-accounts-43df8234d93b81b9b958eda7185ae515)
+- [ETH payment demo](https://pq-account-commitments.vercel.app/), a browser simulation of V5
+
+## Implementations
+
+| | What it shows |
+| --- | --- |
+| [`reference/`](reference/README.md) | A minimal account with two kinds of right behind one interface: a funded ETH payment, and collateral over ERC-4626 shares that stay in the account. |
+| [`leanaccount-v5/`](leanaccount-v5/README.md) | An earlier ETH payment prototype on two LeanAccount drafts, over ERC-4337, with a post-quantum signer test. |
+
+A beneficiary has to trust the account's current code, everything it ran before the grant and every successor it can move to. An interface or a stored record does not prove enforcement. The specification lists what to check.
+
+## Run the tests
+
+Requires Git, [Foundry](https://getfoundry.sh) and Python 3.12 or later. Results below used Foundry 1.8.3 and solc 0.8.33.
+
+```sh
+git clone https://github.com/0x2kNJ/account-covenants.git
+cd account-covenants
+git submodule update --init
+```
+
+Reference account:
+
+```sh
+cd reference
+forge test
+python3 test/break_rules.py
+```
+
+V5, from the repository root. The first run downloads the pinned LeanAccount commits:
+
+```sh
+python3 leanaccount-v5/run.py --full
+python3 leanaccount-v5/run.py --full --init-data
+python3 leanaccount-v5/check_abi.py
+python3 leanaccount-v5/break_rules.py
+```
+
+| Suite | Result on 22 December 2026 |
+| --- | --- |
+| Reference account | 42 tests and 3 invariants passed. Each of 34 rules was removed in turn, and a test failed each time. |
+| V5 on LeanAccount #24, with a local migration hook | 209 passed, 23 of them V5 tests |
+| V5 on LeanAccount #25 | 217 passed, 23 of them V5 tests |
+
+These results cover the listed cases. They are not a security review. Reviews of earlier versions, whose tests also passed, found ways to take committed assets in both implementations. Those cases are now tests.
+
+## Current limits
+
+- Both implementations have the same author. No independent wallet has been tested.
+- A collateral right commits a quantity of shares. It does not protect their value or guarantee that a vault allows withdrawals.
+- While any right is open, the reference account refuses generic calls and all ERC-1271 signatures. Swaps, votes and logins are unavailable.
+- Token approvals given before a grant can still move pledged tokens.
+- An EIP-7702 account whose original key still works cannot offer these guarantees.
+- V5 covers native ETH only and has no duration limit or settlement. It is not PACE compliant.
+
+## Contributing
+
+The most useful contributions are an implementation in another wallet, a kind of right that this lifecycle cannot express, and an attack on either implementation. Please open an issue.
+
+## Upstream discussion
+
+LeanAccount is maintained separately, and this repository is not part of it.
+
+- [Commitments and account migration, issue #4](https://github.com/kassandraoftroy/lean-account/issues/4#issuecomment-7919688745)
+- [Optional migration policy hook, PR #25](https://github.com/kassandraoftroy/lean-account/pull/25)
+
+## License
+
+The code is under the [MIT license](LICENSE). The specification is released under [CC0](https://creativecommons.org/publicdomain/zero/1.0/), as the ERC process requires. V5 builds against LeanAccount, also MIT, which the test runner downloads at pinned commits. See [NOTICE](NOTICE).
