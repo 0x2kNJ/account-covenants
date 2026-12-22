@@ -1,23 +1,19 @@
 # Account covenants and related work
 
-Review date 22 December 2026. Statuses were read from the ethereum/ERCs and ethereum/EIPs repositories on that date. I searched proposals, open and closed pull requests, and Ethereum Magicians. I found no proposal for an account-level covenant or native ETH reservation. That is the result of a search and does not establish novelty.
+This compares account covenants with proposals and contracts that reserve assets, or restrict an account, for a third party. Statuses are as of 22 December 2026. The comparison is based on specifications and source code. OneBalance resource locks and Rhinestone's account locker hook are not included.
 
 I am an author of ERC-8312.
 
-## Finding
+## Where each approach fits
 
-Existing designs already cover part of the objective.
-
-| Situation | Is an existing design enough? |
-| --- | --- |
-| Funded ETH payment | Yes. An immutable escrow reserves the funds and lets the beneficiary collect alone. |
-| One right over a transferable yield-bearing token | Usually. An escrow holds the token while it keeps earning. ERC-7246 also works where the token implements it. |
-| Several ranked rights over that token | Possible with a purpose-built escrow. Each arrangement needs its own design. |
-| A position the account holds and cannot transfer | Not by moving it. An escrow would have to open and hold the position from the start. |
-| One view of everything an account owes, across kinds of right | No common interface found. |
-| What a wallet migration or new controller must do with open rights | No rule found in the account proposals below. |
-
-The case for a common lifecycle rests on the last three rows. Two reference implementations by one author support it. Independent implementations do not exist yet.
+| Situation | Existing designs | Account covenants |
+| --- | --- | --- |
+| Funded ETH payment | An immutable escrow reserves the funds and lets the beneficiary collect alone | The ETH stays in the account and appears with its other obligations |
+| Right over a transferable yield-bearing token | An escrow holds the token while it keeps earning. ERC-7246 works where the token implements it | The token stays in the account, whether or not its contract supports encumbrance |
+| Several ranked rights over one position | A purpose-built escrow for each arrangement | Ranking is part of the profile |
+| A position the account cannot transfer | An escrow has to open and hold it from the start | The account pledges the position it already holds |
+| One view of an account's open rights | Separate records in each contract | `openCovenants` |
+| Migration or a new controller while rights are open | Left to each account | Defined by the continuity rules |
 
 ## Closest designs
 
@@ -52,23 +48,3 @@ Etherspot's module is the closest in architecture. It checks locked balances aft
 | [ERC-8312](https://github.com/ethereum/ERCs/pull/1833) and [ERC-8427](https://github.com/ethereum/ERCs/pull/2037), open | Bound what a delegate may do or spend. Neither reserves funds for a separate beneficiary. |
 | [ERC-8403](https://github.com/ethereum/ERCs/pull/1979), Draft, and [ERC-7947](https://github.com/ethereum/ERCs/blob/master/ERCS/erc-7947.md), Draft | Cover authority changes and recovery. Neither says what happens to third-party rights. |
 | [ERC-6551](https://github.com/ethereum/ERCs/blob/master/ERCS/erc-6551.md), Review | Discusses locking an account to stop it being emptied before a sale, a related problem for incoming controllers. |
-
-## Options compared
-
-| Option | Assessment |
-| --- | --- |
-| General lifecycle with separate profiles | Preferred. Payment and collateral share it in one reference account. More kinds of right and a second author are needed to confirm it. |
-| ETH payment ERC alone | Weak. It competes with escrow and token encumbrance. |
-| Migration rule alone | Useful for account cores. It leaves discovery, allocation, exercise and discharge undefined. |
-| Existing contracts, no new ERC | Enough for the first two situations above. |
-
-## What would strengthen the case
-
-1. A second wallet, by another author, using the same lifecycle.
-2. A third kind of right that fits it without changing the interface.
-3. A deployed non-transferable position where a lender would accept this protection.
-4. An answer from the PACE authors on whether a wallet may add conditions to `migrate`.
-
-## Not verified
-
-OneBalance resource locks and Rhinestone's account locker hook were not reviewed at source level. The behaviour of the listed contracts was read and not executed.

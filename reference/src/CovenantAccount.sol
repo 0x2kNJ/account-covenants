@@ -11,7 +11,7 @@ import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {IAccountCovenants} from "./IAccountCovenants.sol";
 import {SuccessorConsents} from "./SuccessorConsents.sol";
 
-/// @notice Experimental ERC-1967 account with two covenant profiles behind one lifecycle.
+/// @notice Reference ERC-1967 account with two covenant profiles behind one lifecycle.
 /// @dev Independent of LeanAccount. One signer calls the account directly. Not audited.
 ///      The account may have run other code before, which could have written any of its storage. Every reserve
 ///      is therefore computed from the visible list of open rights, and only listed rights can be used.

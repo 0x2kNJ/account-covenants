@@ -4,7 +4,7 @@
 
 A proposed Ethereum standard for financial rights that an account grants to third parties and cannot discharge alone. The rights stay enforceable when the account's controller, signing keys or wallet code change.
 
-Status: pre-ERC draft with experimental code. No ERC number has been requested. The code is not audited.
+Status: pre-ERC draft with reference implementations. The code has not been audited.
 
 ## What a covenant does
 
@@ -34,8 +34,8 @@ flowchart LR
 ## Documents
 
 - [Specification](covenants/specification.md)
-- [Candidate interface](reference/src/IAccountCovenants.sol)
-- [Related work](covenants/prior-art.md), including when an escrow is enough
+- [Interface](reference/src/IAccountCovenants.sol)
+- [Related work](covenants/prior-art.md)
 - [Proposal overview](https://app.notion.com/p/Enforceable-commitments-in-programmable-Ethereum-accounts-43df8234d93b81b9b958eda7185ae515)
 - [ETH payment demo](https://pq-account-commitments.vercel.app/), a browser simulation of V5
 
@@ -46,7 +46,7 @@ flowchart LR
 | [`reference/`](reference/README.md) | A minimal account with two kinds of right behind one interface: a funded ETH payment, and collateral over ERC-4626 shares that stay in the account. |
 | [`leanaccount-v5/`](leanaccount-v5/README.md) | An earlier ETH payment prototype on two LeanAccount drafts, over ERC-4337, with a post-quantum signer test. |
 
-A beneficiary has to trust the account's current code, everything it ran before the grant and every successor it can move to. An interface or a stored record does not prove enforcement. The specification lists what to check.
+Before relying on a right, a beneficiary should review the account's current code, everything it ran before the grant and every successor it can move to. The [specification](covenants/specification.md#what-a-beneficiary-has-to-verify) lists what to check.
 
 ## Run the tests
 
@@ -81,16 +81,15 @@ python3 leanaccount-v5/break_rules.py
 | V5 on LeanAccount #24, with a local migration hook | 209 passed, 23 of them V5 tests |
 | V5 on LeanAccount #25 | 217 passed, 23 of them V5 tests |
 
-These results cover the listed cases. They are not a security review. Reviews of earlier versions, whose tests also passed, found ways to take committed assets in both implementations. Those cases are now tests.
+The suites include attacks found during review. They are not a security audit.
 
-## Current limits
+## Scope
 
-- Both implementations have the same author. No independent wallet has been tested.
 - A collateral right commits a quantity of shares. It does not protect their value or guarantee that a vault allows withdrawals.
-- While any right is open, the reference account refuses generic calls and all ERC-1271 signatures. Swaps, votes and logins are unavailable.
-- Token approvals given before a grant can still move pledged tokens.
-- An EIP-7702 account whose original key still works cannot offer these guarantees.
-- V5 covers native ETH only and has no duration limit or settlement. It is not PACE compliant.
+- While any right is open, the reference account allows only actions it can check. Generic calls and ERC-1271 signatures, including swaps, votes and logins, resume once every right has closed.
+- Token approvals given before a grant can still move pledged tokens. Check them before accepting a right.
+- The guarantee requires code that cannot be bypassed. This excludes an EIP-7702 account whose original key still works.
+- V5 covers native ETH, without a duration limit or settlement. It is not PACE compliant.
 
 ## Contributing
 

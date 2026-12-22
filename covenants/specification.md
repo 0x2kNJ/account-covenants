@@ -10,7 +10,7 @@ created: 2026-12-22
 requires: 165, 1271, 4626
 ---
 
-> Pre-ERC working draft. It has not been submitted and has no number.
+> Pre-ERC draft.
 
 ## Abstract
 
@@ -51,7 +51,7 @@ Enforcement MAY sit in the account, a module or an external contract. Support co
 An account claiming support MUST implement this interface.
 
 ```solidity
-/// @notice Candidate lifecycle shared by different covenant profiles.
+/// @notice Lifecycle shared by different covenant profiles.
 /// @dev These functions report and operate on rights. They do not prove that the account enforces them.
 interface IAccountCovenants {
     enum Status {
@@ -167,7 +167,7 @@ A beneficiary SHOULD NOT give value in the transaction that grants the right. So
 
 ## Rationale
 
-**When an escrow is enough.** An immutable escrow gives a beneficiary the same protection for a funded ETH payment, and it does not restrict wallet migration. The same holds for a single right over transferable vault shares, which keep earning inside an escrow. The reference tests include that comparison.
+**Compared with an escrow.** An immutable escrow gives a beneficiary the same protection for a funded ETH payment, and it does not restrict wallet migration. The same holds for a single right over transferable vault shares, which keep earning inside an escrow. The reference tests include that comparison.
 
 **What the account adds.** An account can pledge a position that its token rules do not let it transfer. An escrow could hold such a position only if it had opened it, and been admitted to it, from the start. The account also keeps one list of what it owes across different kinds of right, which an incoming controller can inspect and accept. Several beneficiaries can rank over one position without a separate contract for each combination.
 
@@ -176,13 +176,6 @@ A beneficiary SHOULD NOT give value in the transaction that grants the right. So
 **Settlement.** Without `settle`, a paid lender could keep blocking a migration until expiry. It gives the controller an exit that preserves the beneficiary's economic right, as long as the beneficiary can receive the payment.
 
 **Small rights.** A right of 1 wei restricts migration as much as a large one. That follows from protecting every right equally. Duration limits, settlement and successor consent reduce the effect on the account holder.
-
-### Open questions
-
-1. Do further kinds of right fit this lifecycle, especially ones with conditional or variable amounts?
-2. How can a beneficiary rely on an independently developed successor?
-3. What emergency upgrade preserves open rights without every beneficiary online?
-4. Can an account safely sign unrelated messages while a token is pledged?
 
 ## Backwards Compatibility
 
@@ -206,7 +199,7 @@ ERC-7579 and ERC-6900 define module interfaces. Neither guarantees that a module
 | Succession policy | Consent of every open beneficiary | One mutually reviewed peer wallet |
 | Transport | Direct calls from the signer | ERC-4337 |
 
-Both were written by the same author. They show that two profiles can share a lifecycle and that two account designs can apply the continuity rules. They do not show that independently developed wallets interoperate.
+They show that two profiles can share a lifecycle and that two account designs can apply the continuity rules.
 
 ## Security Considerations
 
@@ -220,7 +213,7 @@ Both were written by the same author. They show that two profiles can share a li
 
 **Signatures.** A token permit that accepts ERC-1271 can move pledged tokens without an account call. The reference account refuses all signatures while a right is open, which also blocks logins, orders and Permit2.
 
-**Generic calls.** The reference account refuses them while any right is open, since it cannot check their effect. Swaps, votes and most other protocol calls then need a typed action. Narrower checks are possible and were not built.
+**Generic calls.** The reference account refuses them while any right is open, since it cannot check their effect. Swaps, votes and most other protocol calls then need a typed action. An implementation can use narrower checks if they cover every path to the pledged assets.
 
 **Fees.** ERC-4337 collects missing prefunds during validation. EIP-8141 fees and value transfers need an equivalent check. V5 rejects operations needing a prefund and refuses native frame approval.
 

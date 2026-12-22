@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-/// @notice Candidate lifecycle shared by different covenant profiles.
+/// @notice Lifecycle shared by different covenant profiles.
 /// @dev These functions report and operate on rights. They do not prove that the account enforces them.
 interface IAccountCovenants {
     enum Status {
