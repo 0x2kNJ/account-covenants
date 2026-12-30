@@ -172,7 +172,7 @@ contract ShareEscrow {
 
 /// A successor that keeps the rights and adds a function.
 contract CovenantAccountV2 is CovenantAccount {
-    constructor(SuccessorConsents consents_) CovenantAccount(consents_) {}
+    constructor(SuccessorConsents consents_) CovenantAccount(consents_, new bytes32[](0)) {}
 
     function version() external pure returns (uint256) {
         return 2;

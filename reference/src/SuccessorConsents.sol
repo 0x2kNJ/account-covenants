@@ -3,13 +3,15 @@ pragma solidity ^0.8.28;
 
 /// @notice Beneficiaries record here which wallet code they accept for one right.
 /// @dev Kept outside the account. Code the account ran earlier could have written any consent stored inside it.
-///      It also numbers the grants of each account. Code that resets the account's own IDs cannot reset this number,
-///      so consent given for one right never applies to another.
+///      It also numbers the rights of each account. Code that resets the account's own storage cannot lower this
+///      number, so accounts using this contract never repeat an ID, and consent for one right never applies to another.
 contract SuccessorConsents {
     mapping(address => mapping(address => mapping(bytes32 => mapping(address => bytes32)))) private _codeHash;
 
-    /// Grants numbered so far for each account.
-    mapping(address => uint256) public grants;
+    /// The highest ID numbered so far for each account.
+    mapping(address => uint256) public lastId;
+    /// Rights an account has closed. The key of a closed right differs, so consent for it lapses.
+    mapping(address => mapping(uint256 => bool)) public closed;
 
     event ConsentChanged(
         address indexed beneficiary,
@@ -20,10 +22,25 @@ contract SuccessorConsents {
     );
 
     error NoCode();
+    error IdTooFar();
 
-    /// @notice Called by an account when it grants a right. The number is never issued to that account again.
-    function numberGrant() external returns (uint256) {
-        return ++grants[msg.sender];
+    /// @notice Called by an account when it grants a right. The ID is never issued to that account again.
+    /// @param used The highest ID the account has recorded itself. It may come from code that numbered elsewhere. One
+    /// call can skip at most 2^64 IDs, so no account can run out of them.
+    function nextId(uint256 used) external returns (uint256 id) {
+        id = lastId[msg.sender];
+        if (used > id) {
+            require(used - id <= type(uint64).max, IdTooFar());
+            id = used;
+        }
+        lastId[msg.sender] = ++id;
+        // The account may have closed this ID ahead of time. The right that receives it is open.
+        delete closed[msg.sender][id];
+    }
+
+    /// @notice Called by an account when a right closes, including one numbered elsewhere.
+    function close(uint256 id) external {
+        closed[msg.sender][id] = true;
     }
 
     /// @param right The value of the account's `rightKey(id)`, read while the account runs code the caller trusts.

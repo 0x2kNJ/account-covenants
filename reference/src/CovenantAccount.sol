@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
 import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -33,11 +34,15 @@ contract CovenantAccount is IAccountCovenants, IERC1271, IERC165 {
         uint256[] open;
         mapping(uint256 => Covenant) covenants;
         mapping(uint256 => uint256) pledged;
-        mapping(uint256 => uint256) grant;
     }
 
+    /// Not an ERC-7201 location. It is the one earlier versions used, so an account that ran them keeps its signer.
     bytes32 private constant SLOT = keccak256("accountcovenants.reference.book.v1");
     address private immutable SELF = address(this);
+    /// Code hashes of the proxies this code grants rights behind. Written in the constructor, into the storage of the
+    /// implementation, and never again. An account reads it there. The deployer has to review every proxy listed: none
+    /// may let anyone change the implementation, or act as the account, except through this code.
+    mapping(bytes32 codeHash => bool) private _proxies;
     SuccessorConsents public immutable consents;
 
     error Denied();
@@ -57,9 +62,33 @@ contract CovenantAccount is IAccountCovenants, IERC1271, IERC165 {
         assembly ("memory-safe") { b.slot := slot }
     }
 
+    /// This code runs behind an ERC-1967 slot that names it. Without that, `migrate` would have no effect.
+    function _running() private view returns (bool) {
+        return address(this) != SELF && ERC1967Utils.getImplementation() == SELF;
+    }
+
+    /// Nothing but this code can move the assets or change the code: the account is a listed proxy. Any other proxy may
+    /// have an administrator. The key of an EIP-7702 delegated account can act without this code, whatever the
+    /// delegation points to.
+    function _hosted() private view returns (bool) {
+        return _running() && !_delegated(address(this)) && acceptsProxy(address(this).codehash);
+    }
+
+    /// Whether this code grants rights behind a proxy with this code hash.
+    function acceptsProxy(bytes32 codeHash) public view returns (bool) {
+        return address(this) == SELF ? _proxies[codeHash] : CovenantAccount(payable(SELF)).acceptsProxy(codeHash);
+    }
+
+    /// Reading the code of a delegated account returns its EIP-7702 indicator and not the code it points to.
+    function _delegated(address account) private view returns (bool) {
+        return bytes3(account.code) == 0xef0100;
+    }
+
+    /// Works behind any ERC-1967 proxy, so that an account that moves here is never locked out. Only grants need a
+    /// listed one.
     modifier guarded() {
         Book storage b = _book();
-        require(address(this) != SELF && ERC1967Utils.getImplementation() == SELF && !b.busy, Denied());
+        require(_running() && !b.busy, Denied());
         b.busy = true;
         _;
         b.busy = false;
@@ -102,7 +131,11 @@ contract CovenantAccount is IAccountCovenants, IERC1271, IERC165 {
             uint256 left = _vaultBalance(c);
             require(left >= held[i] || left >= b.pledged[id], Unbacked());
         }
-        require(address(this).balance >= held[n] || address(this).balance >= reservedEth(), Unbacked());
+        _requireEthKept(held[n]);
+    }
+
+    function _requireEthKept(uint256 held) private view {
+        require(address(this).balance >= held || address(this).balance >= reservedEth(), Unbacked());
     }
 
     function _vaultBalance(Covenant storage c) private view returns (uint256) {
@@ -110,22 +143,35 @@ contract CovenantAccount is IAccountCovenants, IERC1271, IERC165 {
         return IERC4626(vault).balanceOf(address(this));
     }
 
-    constructor(SuccessorConsents consents_) {
+    /// @param proxies Code hashes of further proxies. The plain ERC-1967 proxy of this build is always listed.
+    constructor(SuccessorConsents consents_, bytes32[] memory proxies) {
         consents = consents_;
+        _proxies[keccak256(type(ERC1967Proxy).runtimeCode)] = true;
+        for (uint256 i; i < proxies.length; ++i) {
+            // An account whose constructor is still running has the hash of empty code.
+            require(proxies[i] != 0 && proxies[i] != keccak256(""), Terms());
+            _proxies[proxies[i]] = true;
+        }
     }
 
-    receive() external payable {}
+    /// The implementation has no signer, so ETH sent to its own address could never leave.
+    receive() external payable {
+        require(address(this) != SELF, Denied());
+    }
 
-    /// A claim of support. It does not prove enforcement.
-    function supportsInterface(bytes4 id) external pure returns (bool) {
-        return id == type(IAccountCovenants).interfaceId || id == type(IERC165).interfaceId;
+    /// A claim of support. It does not prove enforcement. Only an account that can grant a right makes it,
+    /// so it needs a signer and a listed proxy.
+    function supportsInterface(bytes4 id) external view returns (bool) {
+        return id == type(IERC165).interfaceId
+            || (id == type(IAccountCovenants).interfaceId && _hosted() && _book().signer != address(0));
     }
 
     /// Call this in the transaction that deploys the proxy or moves an account to this code. Until a signer is set,
-    /// anyone can call it.
+    /// anyone can call it. It succeeds behind any ERC-1967 proxy and nowhere else. To grant rights the proxy has to be
+    /// listed, so compare its code hash with `acceptsProxy` before funding the account.
     function initialize(address first, uint48 maxDuration_) external {
         Book storage b = _book();
-        require(address(this) != SELF && b.signer == address(0) && first != address(0), Denied());
+        require(_running() && b.signer == address(0) && first != address(0), Denied());
         b.signer = first;
         b.maxDuration = maxDuration_;
         emit SignerChanged(first);
@@ -277,11 +323,14 @@ contract CovenantAccount is IAccountCovenants, IERC1271, IERC165 {
         returns (uint256 id)
     {
         Book storage b = _book();
+        require(_hosted(), Denied());
         require(beneficiary != address(0) && beneficiary != address(this) && amount > 0, Terms());
         require(from < until && until > block.timestamp && until <= block.timestamp + b.maxDuration, Terms());
         uint256 n = b.open.length;
-        id = ++b.last;
         require(n < MAX_OPEN, Terms());
+        // Numbered outside the account. Other code may have reset or erased what is stored here.
+        id = consents.nextId(b.last);
+        b.last = id;
         // Earlier code may have left a list. It must hold distinct nonzero IDs in order, all below the new one.
         uint256 previous;
         for (uint256 i; i < n; ++i) {
@@ -289,7 +338,6 @@ contract CovenantAccount is IAccountCovenants, IERC1271, IERC165 {
             previous = b.open[i];
         }
         b.covenants[id] = Covenant(beneficiary, profile, from, until, Status.Open, amount, terms);
-        b.grant[id] = consents.numberGrant();
         b.open.push(id);
         emit CovenantOpened(id, beneficiary, profile, amount, from, until, terms);
     }
@@ -297,7 +345,8 @@ contract CovenantAccount is IAccountCovenants, IERC1271, IERC165 {
     // ---------------------------------------------------------------- discovery and allocation
 
     function lastCovenantId() external view returns (uint256) {
-        return _book().last;
+        uint256 numbered = consents.lastId(address(this));
+        return numbered > _book().last ? numbered : _book().last;
     }
 
     function openCovenants() external view returns (uint256[] memory) {
@@ -311,7 +360,8 @@ contract CovenantAccount is IAccountCovenants, IERC1271, IERC165 {
     }
 
     function spendableEth() public view returns (uint256) {
-        return address(this).balance - reservedEth();
+        uint256 reserved = reservedEth();
+        return address(this).balance > reserved ? address(this).balance - reserved : 0;
     }
 
     function reservedEth() public view returns (uint256 sum) {
@@ -356,10 +406,14 @@ contract CovenantAccount is IAccountCovenants, IERC1271, IERC165 {
         return held < shares ? held : shares;
     }
 
+    /// Zero during another call of the account, when `exercise` is refused.
     function exercisable(uint256 id) external view returns (uint256) {
         Covenant storage c = _book().covenants[id];
+        if (_book().busy || !_running()) return 0;
         if (!_isOpen(id) || block.timestamp < c.from || block.timestamp >= c.until) return 0;
-        if (c.profile == NATIVE_PAYMENT) return c.outstanding;
+        if (c.profile == NATIVE_PAYMENT) {
+            return address(this).balance < c.outstanding ? address(this).balance : c.outstanding;
+        }
         (address vault,) = abi.decode(c.terms, (address, uint256));
         uint256 value = IERC4626(vault).previewRedeem(availableShares(id));
         return value < c.outstanding ? value : c.outstanding;
@@ -409,7 +463,9 @@ contract CovenantAccount is IAccountCovenants, IERC1271, IERC165 {
             (address vault,) = abi.decode(c.terms, (address, uint256));
             IERC20 asset = IERC20(IERC4626(vault).asset());
             uint256 beforePayment = asset.balanceOf(c.beneficiary);
+            uint256 eth = address(this).balance;
             asset.safeTransferFrom(msg.sender, c.beneficiary, paid);
+            _requireEthKept(eth);
             require(asset.balanceOf(c.beneficiary) >= beforePayment + paid, PaymentFailed());
         }
     }
@@ -458,6 +514,7 @@ contract CovenantAccount is IAccountCovenants, IERC1271, IERC165 {
             else if (b.open[i] == id) found = true;
         }
         b.open.pop();
+        consents.close(id);
         emit CovenantClosed(id, finalStatus);
     }
 
@@ -468,12 +525,16 @@ contract CovenantAccount is IAccountCovenants, IERC1271, IERC165 {
 
     // ---------------------------------------------------------------- continuity
 
-    /// Identifies one grant. A beneficiary uses it to record consent. The number comes from outside the account, so
-    /// a later right never has the same key, even if other code has reset the IDs.
+    /// Identifies one right. A beneficiary uses it to record consent. IDs are numbered outside the account, so a later
+    /// right never has the same key, even if other code has reset the storage. A record that other code wrote under an
+    /// ID not numbered yet has a different key from the right that later receives the ID. The key also changes when the
+    /// right closes, so consent does not outlive it.
     function rightKey(uint256 id) public view returns (bytes32) {
         Book storage b = _book();
         Covenant storage c = b.covenants[id];
-        return keccak256(abi.encode(id, b.grant[id], c.profile, c.from, c.until, c.terms));
+        bool numbered = id <= consents.lastId(address(this));
+        bool closed = consents.closed(address(this), id);
+        return keccak256(abi.encode(id, numbered, closed, c.profile, c.from, c.until, c.terms));
     }
 
     function acceptsSuccessor(address implementation) public view returns (bool) {
@@ -483,12 +544,22 @@ contract CovenantAccount is IAccountCovenants, IERC1271, IERC165 {
 
     function _refusal(address implementation) private view returns (bool refused, uint256 by) {
         Book storage b = _book();
+        // The key of a delegated successor could replace its code after this check. A successor that does not list this
+        // account's proxy would stop claiming support while a right is open.
+        bool unfit = _delegated(implementation) || _rejectsProxy(implementation);
         for (uint256 i; i < b.open.length; ++i) {
             uint256 id = b.open[i];
-            if (!consents.accepts(b.covenants[id].beneficiary, address(this), rightKey(id), implementation)) {
+            if (unfit || !consents.accepts(b.covenants[id].beneficiary, address(this), rightKey(id), implementation)) {
                 return (true, id);
             }
         }
+    }
+
+    /// A successor that keeps no list has no such function. Whether it keeps the rights is for the beneficiaries to judge.
+    function _rejectsProxy(address implementation) private view returns (bool) {
+        (bool ok, bytes memory answer) =
+            implementation.staticcall(abi.encodeCall(this.acceptsProxy, (address(this).codehash)));
+        return ok && answer.length == 32 && bytes32(answer) == 0;
     }
 
     /// Setup data is not supported, so no destination code runs before the switch.

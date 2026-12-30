@@ -29,13 +29,12 @@ contract Sweeper {
 }
 
 /// The specification excludes "an EIP-7702 account whose original key can still send transactions or change the
-/// delegation", and warns that an EIP-7702 delegated account is not a safe successor. The reference enforces
-/// neither: it runs and claims support as the delegate of an EOA, and it migrates to a delegated EOA whose code can
-/// change after the consent was checked. Both cases are visible on chain as a 23-byte 0xef0100 delegation indicator.
+/// delegation", as an account and as a successor. The tests with the names from pull request #1 keep their steps. Each
+/// name says what was possible before, and each test now expects it to fail.
 contract Delegation7702Test is Test {
     uint256 constant USD = 1e6;
     SuccessorConsents consents = new SuccessorConsents();
-    CovenantAccount implementation = new CovenantAccount(consents);
+    CovenantAccount implementation = new CovenantAccount(consents, new bytes32[](0));
     address bob = makeAddr("Bob, beneficiary");
     address payable taker = payable(makeAddr("Taker"));
 
@@ -47,8 +46,8 @@ contract Delegation7702Test is Test {
         return account.code.length == 23 && bytes3(account.code) == 0xef0100;
     }
 
-    /// An EOA delegates to a slot writer, then to the reference account. The `guarded` check passes, the account
-    /// claims support and grants a right, while the key can still move the reserved ETH.
+    /// An EOA delegates to a slot writer, then to the reference account. The account works as a wallet. The grant is
+    /// refused, so the key never holds ETH that is owed to someone.
     function _delegatedAccount() internal returns (address payable eoa, uint256 key) {
         (eoa, key) = makeAddrAndKeyPayable("Delegated EOA");
         vm.signAndAttachDelegation(address(new SlotWriter()), key);
@@ -57,6 +56,7 @@ contract Delegation7702Test is Test {
         CovenantAccount(eoa).initialize(eoa, 365 days);
         vm.deal(eoa, 1 ether);
         vm.prank(eoa);
+        vm.expectRevert(CovenantAccount.Denied.selector);
         CovenantAccount(eoa)
             .openNativePayment(payable(bob), 1 ether, uint48(block.timestamp), uint48(block.timestamp + 30 days));
     }
@@ -67,47 +67,50 @@ contract Delegation7702Test is Test {
         addr = payable(a);
     }
 
+    function _expectNoRight(CovenantAccount account) internal {
+        assertEq(account.openCovenants().length, 0);
+        assertEq(account.reservedEth(), 0);
+        assertEq(account.exercisable(1), 0);
+        vm.prank(bob);
+        vm.expectRevert(CovenantAccount.Unavailable.selector);
+        account.exercise(1, 1 ether);
+    }
+
     function test_7702_delegatedEoaClaimsSupportAndGrants() public {
         (address payable eoa,) = _delegatedAccount();
         CovenantAccount account = CovenantAccount(eoa);
         assertTrue(_isDelegation(eoa), "the account can see it is a delegated EOA");
-        assertTrue(account.supportsInterface(type(IAccountCovenants).interfaceId), "claims support anyway");
-        assertEq(account.openCovenants().length, 1);
-        assertEq(account.reservedEth(), 1 ether);
-        assertEq(account.exercisable(1), 1 ether);
+        assertFalse(account.supportsInterface(type(IAccountCovenants).interfaceId), "does not claim support");
+        _expectNoRight(account);
         vm.prank(eoa);
-        vm.expectRevert(CovenantAccount.Unbacked.selector);
-        account.pay(taker, 1); // the account's own code keeps the reserve
+        account.pay(taker, 1); // nothing is reserved
+        assertEq(taker.balance, 1);
     }
 
     function test_7702_keyRedelegatesAndTakesTheReserve() public {
         (address payable eoa, uint256 key) = _delegatedAccount();
-        // A Type-4 authorization by the original key replaces the code. No consent, no migrate().
+        _expectNoRight(CovenantAccount(eoa));
+        // A Type-4 authorization by the original key replaces the code. It takes the EOA's own ETH and no reserve.
         vm.signAndAttachDelegation(address(new Sweeper()), key);
         Sweeper(eoa).sweep(IERC20(address(0)), taker);
         assertEq(taker.balance, 1 ether);
-        assertEq(eoa.balance, 0);
-        vm.prank(bob);
-        vm.expectRevert();
-        CovenantAccount(eoa).exercise(1, 1 ether);
+        vm.signAndAttachDelegation(address(implementation), key);
+        _expectNoRight(CovenantAccount(eoa));
     }
 
     function test_7702_keySendsReservedEthWithoutRunningCode() public {
         (address payable eoa,) = _delegatedAccount();
-        // A plain transaction from the key moves value without executing the delegate.
+        // A plain transaction from the key moves value without executing the delegate. None of it is reserved.
         vm.prank(eoa, eoa);
         (bool ok,) = taker.call{value: 1 ether}("");
         assertTrue(ok);
         assertEq(eoa.balance, 0);
-        assertEq(CovenantAccount(eoa).reservedEth(), 1 ether, "the right is still listed, now unbacked");
-        vm.prank(bob);
-        vm.expectRevert();
-        CovenantAccount(eoa).exercise(1, 1 ether);
+        _expectNoRight(CovenantAccount(eoa));
     }
 
     /// The beneficiary consents to a successor address that is a delegated EOA running reviewed code. The consent
-    /// pins the code hash of the 23-byte indicator, which is checked only at migration. Afterwards the successor's
-    /// key re-delegates, and the proxy runs the new code.
+    /// pins the code hash of the 23-byte indicator, which is checked only at migration. The account refuses the
+    /// migration, so the successor's key changes nothing for it.
     function test_7702_delegatedSuccessorChangesCodeAfterMigration() public {
         Cash cash = new Cash();
         Vault vault = new Vault(cash);
@@ -132,15 +135,50 @@ contract Delegation7702Test is Test {
         bytes32 right = a.rightKey(id);
         vm.prank(bob);
         consents.set(address(a), right, successor, true);
-        assertTrue(a.acceptsSuccessor(successor));
+        assertTrue(consents.accepts(bob, address(a), right, successor), "Bob did consent");
+        assertFalse(a.acceptsSuccessor(successor));
         vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(CovenantAccount.SuccessorRefused.selector, id));
         a.migrate(successor);
-        assertEq(CovenantAccountV2(payable(address(a))).version(), 2, "reviewed code runs at first");
 
         vm.signAndAttachDelegation(address(new Sweeper()), successorKey);
-        assertFalse(consents.accepts(bob, address(a), right, successor), "consent no longer matches, never rechecked");
+        vm.expectRevert();
         Sweeper(address(a)).sweep(IERC20(address(vault)), taker);
-        assertEq(vault.balanceOf(taker), 1_000 * USD, "pledged shares taken");
-        assertEq(vault.balanceOf(address(a)), 0);
+        assertEq(vault.balanceOf(taker), 0);
+        vm.prank(bob);
+        a.exercise(id, 600 * USD);
+        assertEq(cash.balanceOf(bob), 600 * USD);
+    }
+
+    /// Without an open right the choice of successor is the controller's.
+    function test_7702_delegatedSuccessorAllowedWithoutOpenRight() public {
+        CovenantAccount a = CovenantAccount(
+            payable(new ERC1967Proxy(
+                    address(implementation), abi.encodeCall(CovenantAccount.initialize, (address(this), 365 days))
+                ))
+        );
+        (address successor, uint256 key) = makeAddrAndKey("Delegated successor");
+        vm.signAndAttachDelegation(address(new CovenantAccountV2(consents)), key);
+        assertTrue(a.acceptsSuccessor(successor));
+        a.migrate(successor);
+        assertEq(CovenantAccountV2(payable(address(a))).version(), 2);
+    }
+
+    /// The indicator can name a forwarder, here a plain ERC-1967 proxy, which then runs the account's code.
+    /// A check for an indicator naming this implementation would miss it.
+    function test_7702_delegationThroughForwarderRefused() public {
+        address forwarder = address(new ERC1967Proxy(address(new SlotWriter()), ""));
+        (address eoa, uint256 key) = makeAddrAndKey("Forwarded EOA");
+        vm.signAndAttachDelegation(address(new SlotWriter()), key);
+        SlotWriter(eoa).setImplementation(address(implementation));
+        vm.signAndAttachDelegation(forwarder, key);
+        CovenantAccount account = CovenantAccount(payable(eoa));
+        assertEq(address(account.consents()), address(consents), "the account code runs");
+        assertFalse(account.supportsInterface(type(IAccountCovenants).interfaceId));
+        account.initialize(eoa, 365 days);
+        vm.deal(eoa, 1 ether);
+        vm.prank(eoa);
+        vm.expectRevert(CovenantAccount.Denied.selector);
+        account.openNativePayment(payable(bob), 1 ether, 0, uint48(block.timestamp + 30 days));
     }
 }

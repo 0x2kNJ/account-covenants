@@ -20,7 +20,7 @@ contract ForkTest is Test {
         address bob = makeAddr("Bob");
         CovenantAccount a = CovenantAccount(
             payable(new ERC1967Proxy(
-                    address(new CovenantAccount(new SuccessorConsents())),
+                    address(new CovenantAccount(new SuccessorConsents(), new bytes32[](0))),
                     abi.encodeCall(CovenantAccount.initialize, (alice, 365 days))
                 ))
         );

@@ -51,7 +51,7 @@ contract CovenantAccountTest is Test {
         (alice, aliceKey) = makeAddrAndKey("Alice");
         a = CovenantAccount(
             payable(new ERC1967Proxy(
-                    address(new CovenantAccount(consents)),
+                    address(new CovenantAccount(consents, new bytes32[](0))),
                     abi.encodeCall(CovenantAccount.initialize, (alice, 365 days))
                 ))
         );
@@ -577,8 +577,8 @@ contract CovenantAccountTest is Test {
         assertEq(bob.balance, 10 ether);
     }
 
-    /// Bob accepts other code for a right of 1 wei. That code resets the IDs, so a later right has the same ID and
-    /// terms. His earlier consent must not apply to it.
+    /// Bob accepts other code for a right of 1 wei. That code resets the storage. A later right with the same terms
+    /// has a new ID, and his earlier consent must not apply to it.
     function test_attack_consentCannotBeReusedAfterReset() public {
         Seeder seeder = new Seeder();
         address back = a_implementation();
@@ -589,7 +589,7 @@ contract CovenantAccountTest is Test {
         a.migrate(address(seeder));
         Seeder(payable(address(a))).reset(back);
         uint256 second = a.openNativePayment(payable(bob), 10 ether, 0, end);
-        assertEq(second, first, "the same ID was issued again");
+        assertEq(second, first + 1, "the ID is not issued again");
         vm.expectRevert(abi.encodeWithSelector(CovenantAccount.SuccessorRefused.selector, second));
         a.migrate(address(seeder));
         vm.stopPrank();
@@ -806,7 +806,7 @@ contract CovenantInvariantTest is Test {
         address signer = makeAddr("signer");
         a = CovenantAccount(
             payable(new ERC1967Proxy(
-                    address(new CovenantAccount(consents)),
+                    address(new CovenantAccount(consents, new bytes32[](0))),
                     abi.encodeCall(CovenantAccount.initialize, (signer, 365 days))
                 ))
         );
