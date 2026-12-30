@@ -7,7 +7,7 @@ status: Draft
 type: Standards Track
 category: ERC
 created: 2026-12-22
-requires: 165, 1271, 4626
+requires: 165, 1271, 4626, 7702
 ---
 
 > Pre-ERC draft.
@@ -38,11 +38,17 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" in this docum
 
 An account claims support by returning true from ERC-165 `supportsInterface` for the identifier of `IAccountCovenants`, defined below. The claim is not evidence of enforcement.
 
-An account MUST NOT claim support while any authority can move committed assets or replace enforcement code without that code running. This excludes:
+An account MUST NOT claim support while any authority, other than a token approval given before the grant, can move committed assets or replace enforcement code without that code running. This excludes:
 
 - an EIP-7702 account whose original key can still send transactions or change the delegation;
 - a transaction type that sends ETH from the account without running its code, unless validation rejects such calls while a right is open;
 - an administrator who can upgrade a proxy or disable a module outside the succession policy.
+
+An account whose own code is an [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) delegation indicator (`0xef0100 || address`) MUST return false from `supportsInterface` for `IAccountCovenants` and MUST NOT grant a right, unless it can establish that the original key can neither send transactions nor change the delegation.
+
+This document requires no particular structure. An immutable account, a proxy and a module can all comply. Where other code surrounds the enforcement code, such as the proxy in front of an implementation or the account that installs a module, the account MUST NOT claim support or grant a right unless that surrounding code can neither move committed assets nor replace the enforcement code outside the succession policy. An account behind a proxy can establish this by checking its own code hash against a list of reviewed proxies that nobody can change. An existing account behind a listed proxy can then adopt covenants by an ordinary upgrade.
+
+An account cannot detect a transaction type that sends its ETH without running its code, or an approval given before the grant. Whoever deploys the account has to rule out the first on that chain. The beneficiary has to check both before accepting a right.
 
 Enforcement MAY sit in the account, a module or an external contract. Support covers only rights granted after opt-in. Adoption creates no rights.
 
@@ -111,12 +117,12 @@ interface IAccountCovenants {
 
 ### Lifecycle
 
-1. **Creation.** The account chooses how a grant is authorized. IDs start at 1, increase by one and are never reused at an address. A right MUST have a beneficiary other than the account, a nonzero amount, and an end later than both its start and the current time. The account MUST emit `CovenantOpened` with the complete terms. It SHOULD let the controller limit the duration of new rights, and SHOULD require separate permission before a delegate can grant one. This document sets no universal maximum duration.
-2. **Discovery.** `openCovenants()` MUST list every open right. `covenant(id)` MUST return the terms, status and outstanding amount of any right issued while the account supports this interface. An account MUST NOT honour or report as open a right that `openCovenants()` omits.
+1. **Creation.** The account chooses how a grant is authorized. IDs start at 1 and increase, possibly with gaps. An account MUST take them from a counter outside its own storage that no code running in the account can lower, and MUST continue above the highest ID it has recorded itself. An ID therefore never repeats while the account's code uses the same counter, even if other code erased the storage in between. Code that uses a different counter after such an erasure could repeat one, so a beneficiary reviews the counter with the code. A right MUST have a beneficiary other than the account, a nonzero amount, and an end later than both its start and the current time. The account MUST emit `CovenantOpened` with the complete terms. It SHOULD let the controller limit the duration of new rights, and SHOULD require separate permission before a delegate can grant one. This document sets no universal maximum duration.
+2. **Discovery.** `openCovenants()` MUST list every open right. `covenant(id)` MUST return the terms, status and outstanding amount of any right issued while the account supports this interface. Other code that the account runs once no right is open could erase a closed record. Its events remain. An account MUST NOT honour or report as open a right that `openCovenants()` omits.
 3. **Allocation.** Each profile MUST say what is committed, whether that is a quantity or a value, and how rights over the same asset rank. A new right MUST NOT reduce or block what an earlier open right can reach.
-4. **Enforcement.** While a right is open, every account action MUST leave the committed assets in place. This includes fees, prefunds, delegated execution, batches, callbacks, token approvals and ERC-1271 signatures. The account MUST reject an action it cannot check.
+4. **Enforcement.** While a right is open, every account action MUST leave the committed assets in place when it ends. This includes fees, prefunds, delegated execution, batches, callbacks, token approvals given while the right is open, and ERC-1271 signatures. The account MUST reject an action it cannot check.
 5. **Exercise.** Only the beneficiary MAY call `exercise(id, amount)`, when `from <= block.timestamp < until`. It pays the smaller of `amount` and the outstanding amount, so a payment made by someone else just before does not make the call fail. The account MUST deliver that sum or revert. Repeated exercise MUST NOT take more than was committed. When the committed assets are used up, the right closes even if the outstanding amount is not zero. No controller authorization is required.
-6. **Discharge.** Anyone MAY call `settle(id, amount)` to pay the beneficiary from their own funds, up to the outstanding amount. Only the beneficiary MAY call `release(id)`. Anyone MAY call `expire(id)` at or after the end. A right past its end stays committed until it is closed. Closing a right MUST emit `CovenantClosed` once. A closed right cannot reopen.
+6. **Discharge.** Anyone MAY call `settle(id, amount)` to pay the beneficiary from their own funds, up to the outstanding amount. The account MUST deliver the sum paid or revert. Only the beneficiary MAY call `release(id)`. Anyone MAY call `expire(id)` at or after the end. A right past its end stays committed until it is closed. Reducing the outstanding amount MUST emit `CovenantReduced`. Closing a right MUST emit `CovenantClosed` once. A closed right cannot reopen.
 
 Amendment is not supported. A beneficiary releases a right and the account grants another.
 
@@ -124,23 +130,23 @@ Amendment is not supported. A beneficiary releases a right and the account grant
 
 1. An open right MUST keep its beneficiary and terms. A change of controller, signer, delegation, module or implementation MUST NOT discharge or amend it.
 2. The succession policy MUST be determined no later than the grant. While a right is open, the policy MUST NOT be loosened without the consent of every affected beneficiary.
-3. While a right is open, the account MUST reject every replacement of enforcement code that the policy does not accept, whoever authorizes it. This covers recovery, combined key and code updates, and destination initialization.
+3. While a right is open, the account MUST reject every replacement of enforcement code that the policy does not accept, whoever authorizes it. This covers recovery, combined key and code updates, and destination initialization. While a right is open, the account also MUST reject a successor whose code is an EIP-7702 delegation indicator, and `acceptsSuccessor` MUST return false for it. A beneficiary's consent does not lift this. The account SHOULD also reject a successor that reports it would not support the account as it stands, for example because it does not list the account's proxy.
 4. Key rotation MUST NOT require a migration or a beneficiary's consent. It remains subject to the account's own authorization rules.
 5. Once no right is open, these rules MUST NOT restrict migration.
 
-A policy can name successors in advance, or accept an implementation once every open beneficiary consents to it. `acceptsSuccessor` reports the account's own answer. How a beneficiary learns the policy or records consent is outside the interface. Consent SHOULD NOT be kept in account storage, because code that ran before the grant could have written it. Consent SHOULD identify one grant by something the account cannot reset. Otherwise code that restarts the IDs could make an earlier consent apply to a new right. The reference account uses a separate [contract](../reference/src/SuccessorConsents.sol).
+A policy can name successors in advance, or accept an implementation once every open beneficiary consents to it. `acceptsSuccessor` reports the account's own answer. How a beneficiary learns the policy or records consent is outside the interface. Consent SHOULD NOT be kept in account storage, because code that ran before the grant could have written it. Consent SHOULD identify one grant by something the account cannot reset. Otherwise code that restarts the IDs could make an earlier consent apply to a new right. Consent SHOULD end when the right closes, so that other code cannot list the closed right again and rely on it. The reference account keeps both consent and the ID counter in a separate [contract](../reference/src/SuccessorConsents.sol).
 
 ### Profile: funded ETH payment
 
 Identifier: `keccak256("AccountCovenants.NativePayment")`.
 
-The committed asset is `amount` wei held by the account. Terms are empty. The account MUST refuse a grant exceeding its uncommitted ETH, and MUST keep at least the sum of outstanding amounts at every external call. On chains where the native coin also has an ERC-20 address, this includes token calls. The full amount is available to the beneficiary throughout the window.
+The committed asset is `amount` wei held by the account. Terms are empty. The account MUST refuse a grant exceeding its uncommitted ETH, and MUST NOT send ETH that would take its balance below the sum of outstanding amounts. A token call MUST revert if it lowers the account's ETH below that sum, since on some chains the native coin also has an ERC-20 address. The account runs no code while the token does, so it checks when the call returns. Until then it MUST refuse every other action, including exercise. The full amount is available to the beneficiary throughout the window.
 
 ### Profile: vault collateral
 
 Identifier: `keccak256("AccountCovenants.VaultCollateral")`.
 
-The committed asset is a number of ERC-4626 shares held by the account. Terms are `abi.encode(address vault, uint256 shares)`. The outstanding amount is in the vault's underlying asset.
+The committed asset is a number of ERC-4626 shares held by the account. Terms are `abi.encode(address vault, uint256 shares)`. The outstanding amount is in the vault's underlying asset. The asset is not part of the terms. It is read from the vault at each exercise and settlement, so the beneficiary has to check that the vault cannot change it.
 
 - The account MUST hold the shares at the grant and MUST NOT let the controller reduce its balance below the largest remaining pledge on that vault, through any contract address.
 - Rights over one vault MAY overlap. A lower ID ranks first. A later right MUST NOT reach shares pledged to an earlier open right, including through another contract address.
@@ -156,12 +162,13 @@ An account can return any value from this interface. A matching ABI or a stored 
 | --- | --- | --- |
 | Was the right recorded? | `covenant(id)`, `CovenantOpened` | Confirmation of the emitting account |
 | Is it backed now? | `exercisable(id)` | The account's actual balance, every earlier right it ranks behind and, for tokens, approvals given before the grant |
+| Can ETH leave without the account's code? | Nothing | Review of the chain's transaction types |
 | Does the current code enforce it? | Nothing | Review of the running code, its proxy and its dependencies |
 | Did earlier code prepare a way around it? | Nothing | Review of every implementation the account has run |
 | Will successor code enforce it? | `acceptsSuccessor` | Review of the succession policy and every successor it accepts |
 | Can the asset fail? | Nothing | Review of the token or vault, including pauses, upgrades and losses |
 
-The fourth row matters because an account can run other code before a grant, write storage or give approvals, and then return to reviewed code. Upgrade events are complete only up to the first implementation that was not reviewed, since that code could have changed the account without an event. An account created on reviewed code that has never left it avoids the question.
+The question about earlier code matters because an account can run other code before a grant, write storage or give approvals, and then return to reviewed code. Upgrade events are complete only up to the first implementation that was not reviewed, since that code could have changed the account without an event. An account created on reviewed code that has never left it avoids the question.
 
 A beneficiary SHOULD NOT give value in the transaction that grants the right. Some account code changes take effect only when a frame or transaction ends.
 
@@ -193,13 +200,14 @@ ERC-7579 and ERC-6900 define module interfaces. Neither guarantees that a module
 
 | | [CovenantAccount](../reference/README.md) | [V5](../leanaccount-v5/README.md) |
 | --- | --- | --- |
-| Account | Minimal ERC-1967 account | LeanAccount #24 and #25 |
+| Account | Minimal ERC-1967 account, behind listed proxies | LeanAccount #24 and #25 |
 | Profiles | ETH payment, vault collateral | ETH payment |
 | Interface | `IAccountCovenants` | An earlier ETH-specific ABI, without settlement |
+| Claims support as defined here | Yes | No |
 | Succession policy | Consent of every open beneficiary | One mutually reviewed peer wallet |
 | Transport | Direct calls from the signer | ERC-4337 |
 
-They show that two profiles can share a lifecycle and that two account designs can apply the continuity rules.
+V5 predates this interface, and the requirements above do not describe it. Together they show that two profiles can share a lifecycle and that two account designs can keep a right across changes of control, keys and code.
 
 ## Security Considerations
 
@@ -209,7 +217,7 @@ They show that two profiles can share a lifecycle and that two account designs c
 
 **Earlier code.** Tests found that code used before the grant could write a hidden right or a consent into storage and use it later to take the backing. The reference account now counts and honours only listed rights, refuses to grant over a malformed list, and keeps consent outside the account. V5 refuses IDs outside the current period and checks its total before each further grant. Token approvals given by earlier code remain a risk in any account.
 
-**Earlier approvals.** A token approval given before the grant still moves pledged tokens. The account cannot list its approvals on chain. A reference test demonstrates the loss.
+**Earlier approvals.** A token approval given before the grant, by a constructor, earlier code or the signer, still moves pledged tokens, and also reserved ETH where the native coin has an ERC-20 address. The account cannot list its approvals, so the beneficiary has to check them before accepting a right. Reference tests demonstrate the loss of pledged shares.
 
 **Signatures.** A token permit that accepts ERC-1271 can move pledged tokens without an account call. The reference account refuses all signatures while a right is open, which also blocks logins, orders and Permit2.
 
@@ -223,7 +231,7 @@ They show that two profiles can share a lifecycle and that two account designs c
 
 **External protocols.** A vault can lose value, pause, change its code or limit withdrawals. The account cannot prevent this. Exercise must not call a contract named only by a later right, or the controller could add one that fails and block an earlier beneficiary. In the reference account a failing earlier vault still blocks later rights, so their beneficiaries should review every vault ranked ahead.
 
-**Code identity.** A code hash identifies runtime code. It does not describe dependencies, storage or initialization behaviour. It is checked when the account migrates, so an address whose code can change later, such as an EIP-7702 delegated account, is not a safe successor.
+**Code identity.** A code hash identifies runtime code. It does not describe dependencies, storage or initialization behaviour. It is checked when the account migrates and not afterwards. The key of an EIP-7702 delegated account can change its code later, so such an account is refused as a successor while a right is open. A successor that is a proxy, or that delegates calls to an address which it can change or whose own code can change, passes the same check and has to be reviewed with its dependencies. Whoever deploys an implementation with a list of proxies has to confirm that no listed proxy lets anyone change the implementation, or act as the account, except through the account's own code. The beneficiary reviews the proxy of its own account in the same way. The hash of an account's own proxy says nothing about what its constructor or earlier implementations did to storage and approvals.
 
 **Beneficiaries.** A contract that cannot receive the payment can be neither paid nor settled, so its right restricts migration until it is released or expires. Public events reveal the terms.
 

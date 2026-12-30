@@ -44,7 +44,7 @@ flowchart LR
 | | What it shows |
 | --- | --- |
 | [`reference/`](reference/README.md) | A minimal account with two kinds of right behind one interface: a funded ETH payment, and collateral over ERC-4626 shares that stay in the account. |
-| [`leanaccount-v5/`](leanaccount-v5/README.md) | An earlier ETH payment prototype on two LeanAccount drafts, over ERC-4337, with a post-quantum signer test. |
+| [`leanaccount-v5/`](leanaccount-v5/README.md) | An earlier ETH payment prototype on two LeanAccount drafts, over ERC-4337, with a post-quantum signer test. It has its own interface and does not claim support for the one specified here. |
 
 Before relying on a right, a beneficiary should review the account's current code, everything it ran before the grant and every successor it can move to. The [specification](covenants/specification.md#what-a-beneficiary-has-to-verify) lists what to check.
 
@@ -75,11 +75,11 @@ python3 leanaccount-v5/check_abi.py
 python3 leanaccount-v5/break_rules.py
 ```
 
-| Suite | Result on 22 December 2026 |
+| Suite | Result on 30 December 2026 |
 | --- | --- |
-| Reference account | 42 tests and 3 invariants passed. Each of 34 rules was removed in turn, and a test failed each time. |
-| V5 on LeanAccount #24, with a local migration hook | 209 passed, 23 of them V5 tests |
-| V5 on LeanAccount #25 | 217 passed, 23 of them V5 tests |
+| Reference account | 97 tests and 5 invariants passed. Each of 109 rules was removed in turn, and a test failed each time. |
+| V5 on LeanAccount #24, with a local migration hook | 220 passed, 34 of them V5 tests |
+| V5 on LeanAccount #25 | 228 passed, 34 of them V5 tests |
 
 The suites include attacks found during review. They are not a security audit.
 
@@ -87,8 +87,8 @@ The suites include attacks found during review. They are not a security audit.
 
 - A collateral right commits a quantity of shares. It does not protect their value or guarantee that a vault allows withdrawals.
 - While any right is open, the reference account allows only actions it can check. Generic calls and ERC-1271 signatures, including swaps, votes and logins, resume once every right has closed.
-- Token approvals given before a grant can still move pledged tokens. Check them before accepting a right.
-- The guarantee requires code that cannot be bypassed. This excludes an EIP-7702 account whose original key still works.
+- Token approvals given before a grant, by the signer, earlier code or the proxy's constructor, can still move pledged tokens. The account cannot list them. Check them before accepting a right.
+- The guarantee requires code that cannot be bypassed. This excludes an EIP-7702 account whose original key still works, and a proxy with its own administrator. Neither implementation grants a right to an account that it finds to be either. Each grants only behind proxies that its deployer has reviewed and listed.
 - V5 covers native ETH, without a duration limit or settlement. It is not PACE compliant.
 
 ## Contributing
