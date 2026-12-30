@@ -188,7 +188,7 @@ A beneficiary SHOULD NOT give value in the transaction that grants the right. So
 
 Existing accounts are unaffected unless they opt in. An account core has to leave four decisions to the wallet: refusing a migration, a generic call, an ERC-1271 signature and a prefund.
 
-[LeanAccount #25](https://github.com/kassandraoftroy/lean-account/pull/25) has an optional hook for the first.
+[LeanAccount #25](https://github.com/kassandraoftroy/lean-account/pull/25) proposed an optional hook for the first. It was closed on 24 December 2026 without being merged. V5 runs on its commit `6c262deb`.
 
 The current [PACE draft](https://github.com/ethlabs-org/portable-account-core-interface/blob/main/ERC.md) does not say whether a wallet may add conditions to `migrate`. It says that "the binding puts no condition on what the action calls" and that an admin may make key and code changes. Read broadly, that could exclude any further condition. Read as a rule about authorization, it leaves room for an authorized action to revert during execution. The `migrate` procedure lists its own revert conditions and is silent on others. Its authors would need to clarify this.
 
@@ -200,7 +200,7 @@ ERC-7579 and ERC-6900 define module interfaces. Neither guarantees that a module
 
 | | [CovenantAccount](../reference/README.md) | [V5](../leanaccount-v5/README.md) |
 | --- | --- | --- |
-| Account | Minimal ERC-1967 account, behind listed proxies | LeanAccount #24 and #25 |
+| Account | Minimal ERC-1967 account, behind listed proxies | LeanAccount #24 and #25, at pinned commits |
 | Profiles | ETH payment, vault collateral | ETH payment |
 | Interface | `IAccountCovenants` | An earlier ETH-specific ABI, without settlement |
 | Claims support as defined here | Yes | No |

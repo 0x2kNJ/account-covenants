@@ -44,7 +44,7 @@ flowchart LR
 | | What it shows |
 | --- | --- |
 | [`reference/`](reference/README.md) | A minimal account with two kinds of right behind one interface: a funded ETH payment, and collateral over ERC-4626 shares that stay in the account. |
-| [`leanaccount-v5/`](leanaccount-v5/README.md) | An earlier ETH payment prototype on two LeanAccount drafts, over ERC-4337, with a post-quantum signer test. It has its own interface and does not claim support for the one specified here. |
+| [`leanaccount-v5/`](leanaccount-v5/README.md) | An earlier ETH payment prototype on pinned commits of two LeanAccount drafts, over ERC-4337, with a post-quantum signer test. It has its own interface and does not claim support for the one specified here. |
 
 Before relying on a right, a beneficiary should review the account's current code, everything it ran before the grant and every successor it can move to. The [specification](covenants/specification.md#what-a-beneficiary-has-to-verify) lists what to check.
 
@@ -100,7 +100,7 @@ The most useful contributions are an implementation in another wallet, a kind of
 LeanAccount is maintained separately, and this repository is not part of it.
 
 - [Commitments and account migration, issue #4](https://github.com/kassandraoftroy/lean-account/issues/4#issuecomment-7919688745)
-- [Optional migration policy hook, PR #25](https://github.com/kassandraoftroy/lean-account/pull/25)
+- [Proposed migration policy hook, PR #25](https://github.com/kassandraoftroy/lean-account/pull/25), closed on 24 December 2026 without being merged. V5 is tested on its commit `6c262deb`.
 
 ## License
 

@@ -1,6 +1,6 @@
 # Account covenants and related work
 
-This compares account covenants with proposals and contracts that reserve assets, or restrict an account, for a third party. Statuses are as of 22 December 2026. The comparison is based on specifications and source code. OneBalance resource locks and Rhinestone's account locker hook are not included.
+This compares account covenants with proposals and contracts that reserve assets, or restrict an account, for a third party. Statuses are as of 22 December 2026, except where a row gives a later date. The comparison is based on specifications and source code. OneBalance resource locks and Rhinestone's account locker hook are not included.
 
 I am an author of ERC-8312.
 
@@ -36,8 +36,8 @@ Etherspot's module is the closest in architecture. It checks locked balances aft
 | Work | Relevance |
 | --- | --- |
 | [PACE draft](https://github.com/ethlabs-org/portable-account-core-interface/blob/main/ERC.md) | Standardizes keys and `migrate`. It has no check for open rights. It says an authorization binding puts no condition on what an action calls, and does not say whether a wallet may add conditions to `migrate`. V5 also restricts ERC-4337 validation, which its shared nonce key does not allow, so V5 is not PACE compliant. |
-| [LeanAccount #25](https://github.com/kassandraoftroy/lean-account/pull/25) | Adds an optional migration policy hook that receives the destination. [#24](https://github.com/kassandraoftroy/lean-account/pull/24) has no hook. Both are open drafts. |
-| [Default account system contract](https://github.com/ethereum/EIPs/pull/12993), open | Replaces [forshtat/EIPs #11](https://github.com/forshtat/EIPs/pull/11), which #25 assumes and which closed on 22 December 2026. |
+| [LeanAccount #25](https://github.com/kassandraoftroy/lean-account/pull/25) | Proposed an optional migration policy hook that receives the destination. Closed on 24 December 2026 without being merged. [#24](https://github.com/kassandraoftroy/lean-account/pull/24), at the commit used here, has no hook. |
+| [Default account system contract](https://github.com/ethereum/EIPs/pull/12993), open | Replaces [forshtat/EIPs #11](https://github.com/forshtat/EIPs/pull/11), which #25 assumed and which closed on 22 December 2026. |
 | [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702), Final | The original key can still move ETH or change the delegation. Such an account cannot offer the guarantee. |
 | [EIP-7851](https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7851.md), Draft | Would let an EOA give up that key, which removes this obstacle. |
 | [EIP-8141](https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8141.md), Draft | Frames can send value from the account without its execution code. Backing has to be checked during validation. |
