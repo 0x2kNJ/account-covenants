@@ -5,6 +5,37 @@ import {AccountV5 as Wallet, BatchV5} from "../src/AccountV5.sol";
 import {IPortableAccountCore as Core} from "../src/interfaces/IPortableAccountCore.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
+
+/// Earlier code of a delegated EOA. It writes the ERC-1967 slot.
+contract SlotWriter {
+    function setImplementation(address target) external {
+        bytes32 slot = ERC1967Utils.IMPLEMENTATION_SLOT;
+        assembly ("memory-safe") {
+            sstore(slot, target)
+        }
+    }
+}
+
+/// A proxy whose deployer can replace the implementation at any time.
+contract AdminProxy is ERC1967Proxy {
+    address immutable admin = msg.sender;
+
+    constructor(address target) ERC1967Proxy(target, "") {}
+
+    function adminUpgrade(address target) external {
+        require(msg.sender == admin);
+        ERC1967Utils.upgradeToAndCall(target, "");
+    }
+
+    receive() external payable {}
+}
+
+/// The plain proxy from another build. It has the same functions and another code hash.
+contract OtherBuildProxy is ERC1967Proxy {
+    constructor(address target) ERC1967Proxy(target, "") {}
+}
 
 contract V5Test is Origin {
     using LeanSphincsSigner for LeanSphincsSigner.Key;
@@ -41,8 +72,8 @@ contract V5Test is Origin {
         charlie = payable(makeAddr("Charlie"));
         end = uint48(block.timestamp + 1 days);
         address predicted = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
-        first = new Wallet(entryPoint, frameHelper, predicted);
-        second = new BatchV5(entryPoint, frameHelper, address(first));
+        first = new Wallet(entryPoint, frameHelper, predicted, new bytes32[](0));
+        second = new BatchV5(entryPoint, frameHelper, address(first), new bytes32[](0));
         assertEq(address(second), predicted);
         assertLe(address(first).code.length, 24576);
         assertLe(address(second).code.length, 24576);
@@ -493,8 +524,8 @@ contract V5Test is Origin {
         vm.store(address(a), bytes32(record), bytes32(uint256(uint160(owner))));
         vm.store(address(a), bytes32(record + 1), bytes32(amount));
         vm.store(address(a), bytes32(record + 2), bytes32((uint256(1) << 96) | (uint256(type(uint48).max) << 48)));
-        assertTrue(a.right(id).state == Wallet.State.Open);
         assertEq(a.right(id).amount, amount);
+        assertTrue(a.right(id).state == Wallet.State.Missing, "not reported as open");
     }
 
     function test_hiddenEarlierRightCannotReduceReserve() public {
@@ -532,5 +563,178 @@ contract V5Test is Origin {
         assertEq(a.locked(), 1);
         _handleFailedExecution(_signed(aliceKey, Wallet.Action.Grant, abi.encode(charlie, 1 ether, uint48(0), end)));
         assertEq(a.lastId(), 1);
+    }
+
+    /// Calls the account as the EntryPoint does after validation.
+    function _refusedBehind(address host) private {
+        vm.deal(host, 10 ether);
+        assertEq(Wallet(payable(host)).implementation(), address(first), "V5 code runs");
+        vm.prank(address(entryPoint));
+        vm.expectRevert(Wallet.Denied.selector);
+        Wallet(payable(host)).run(0, Wallet.Action.Grant, abi.encode(bob, 1 ether, uint48(0), end));
+        assertEq(Wallet(payable(host)).lastId(), 0);
+    }
+
+    function test_delegatedAccountCannotGrant() public {
+        vm.setEvmVersion("prague");
+        (address eoa, uint256 key) = makeAddrAndKey("Delegated EOA");
+        vm.signAndAttachDelegation(address(new SlotWriter()), key);
+        SlotWriter(eoa).setImplementation(address(first));
+        vm.signAndAttachDelegation(address(first), key);
+        _refusedBehind(eoa);
+        vm.prank(address(entryPoint));
+        vm.expectRevert(Wallet.Denied.selector);
+        Wallet(payable(eoa)).run(0, Wallet.Action.Pay, _plan(1, 0));
+    }
+
+    /// A deployer lists an indicator by mistake. It is still not a proxy.
+    function test_listedIndicatorCannotGrant() public {
+        vm.setEvmVersion("prague");
+        address forwarder = address(new OtherBuildProxy(address(first)));
+        bytes32[] memory list = new bytes32[](1);
+        list[0] = keccak256(abi.encodePacked(hex"ef0100", forwarder));
+        Wallet careless = new Wallet(entryPoint, frameHelper, address(second), list);
+        (address eoa, uint256 key) = makeAddrAndKey("Listed EOA");
+        vm.signAndAttachDelegation(address(new SlotWriter()), key);
+        SlotWriter(eoa).setImplementation(address(careless));
+        vm.signAndAttachDelegation(forwarder, key);
+        assertTrue(careless.acceptsProxy(eoa.codehash));
+        vm.deal(eoa, 10 ether);
+        vm.prank(address(entryPoint));
+        vm.expectRevert(Wallet.Denied.selector);
+        Wallet(payable(eoa)).run(0, Wallet.Action.Grant, abi.encode(bob, 1 ether, uint48(0), end));
+    }
+
+    /// The indicator names a plain proxy, which then runs V5 in the account of the EOA.
+    function test_delegationThroughForwarderCannotGrant() public {
+        vm.setEvmVersion("prague");
+        address forwarder = address(new ERC1967Proxy(address(first), ""));
+        (address eoa, uint256 key) = makeAddrAndKey("Forwarded EOA");
+        vm.signAndAttachDelegation(address(new SlotWriter()), key);
+        SlotWriter(eoa).setImplementation(address(first));
+        vm.signAndAttachDelegation(forwarder, key);
+        _refusedBehind(eoa);
+    }
+
+    function test_proxyWithAdministratorCannotGrant() public {
+        _refusedBehind(address(new AdminProxy(address(first))));
+    }
+
+    /// The peer is a delegated EOA whose key could change its code after the migration. The core refuses it.
+    function test_delegatedPeerRefusedAsSuccessor() public {
+        vm.setEvmVersion("prague");
+        (address eoa, uint256 key) = makeAddrAndKey("Delegated peer");
+        Wallet source = new Wallet(entryPoint, frameHelper, eoa, new bytes32[](0));
+        vm.signAndAttachDelegation(
+            address(new BatchV5(entryPoint, frameHelper, address(source), new bytes32[](0))), key
+        );
+        _move(aliceKey, address(implementation));
+        PackedUserOperation memory op = _op(address(a), "", abi.encodeCall(a.migrate, (address(source), "")));
+        op.signature = _pack(_ecdsa(aliceKey, entryPoint.getUserOpHash(op)));
+        _handle(op);
+        _grant(bob, 3 ether);
+        _handleFailedExecution(_signed(aliceKey, Wallet.Action.Migrate, abi.encode(eoa, bytes(""))));
+        assertEq(_slot(), address(source));
+        vm.prank(bob);
+        a.claim(1);
+        assertEq(bob.balance, 3 ether);
+    }
+
+    function _otherList() private returns (bytes32[] memory list) {
+        list = new bytes32[](1);
+        list[0] = address(new OtherBuildProxy(address(first))).codehash;
+    }
+
+    /// An existing LeanAccount behind a proxy from another build. The code is swapped by cheat code.
+    function _behindOtherBuild() private returns (bytes32[] memory list) {
+        list = _otherList();
+        vm.etch(address(a), address(new OtherBuildProxy(address(first))).code);
+        assertEq(address(a).codehash, list[0]);
+    }
+
+    /// Nobody is locked out. The account pays and moves on. It cannot grant.
+    function test_unlistedProxyKeepsWorkingWithoutRights() public {
+        _behindOtherBuild();
+        _handleFailedExecution(_signed(aliceKey, Wallet.Action.Grant, abi.encode(bob, 1 ether, uint48(0), end)));
+        assertEq(a.lastId(), 0);
+        _handle(_signed(aliceKey, Wallet.Action.Pay, _plan(1 ether, 0)));
+        assertEq(recipient.balance, 1 ether);
+        _move(aliceKey, address(implementation));
+    }
+
+    /// The first wallet lists the other build and its peer does not. The account grants, and the migration is refused
+    /// while the right is open.
+    function test_listedProxyGrantsAndPeerHasToListItToo() public {
+        bytes32[] memory list = _behindOtherBuild();
+        address predicted = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
+        Wallet source = new Wallet(entryPoint, frameHelper, predicted, list);
+        BatchV5 target = new BatchV5(entryPoint, frameHelper, address(source), new bytes32[](0));
+        assertEq(address(target), predicted);
+        _move(aliceKey, address(implementation));
+        PackedUserOperation memory op = _op(address(a), "", abi.encodeCall(a.migrate, (address(source), "")));
+        op.signature = _pack(_ecdsa(aliceKey, entryPoint.getUserOpHash(op)));
+        _handle(op);
+        _grant(bob, 3 ether);
+        _handleFailedExecution(_signed(aliceKey, Wallet.Action.Migrate, abi.encode(address(target), bytes(""))));
+        assertEq(_slot(), address(source));
+        vm.prank(bob);
+        a.claim(1);
+        assertEq(bob.balance, 3 ether);
+        _move(aliceKey, address(target));
+    }
+
+    /// A V5 wallet that lists the proxy and passes every check of the core. It is not the reviewed peer.
+    function test_onlyThePeerIsASuccessorWhileRightOpen() public {
+        address other = address(new Wallet(entryPoint, frameHelper, address(first), new bytes32[](0)));
+        _grant(bob, 3 ether);
+        _handleFailedExecution(_signed(aliceKey, Wallet.Action.Migrate, abi.encode(other, bytes(""))));
+        assertEq(_slot(), address(first));
+        vm.prank(bob);
+        a.release(1);
+        _move(aliceKey, other);
+    }
+
+    /// The peer still works. One byte that never runs has changed since the grant.
+    function test_changedPeerRefusedWhileRightOpen() public {
+        _grant(bob, 3 ether);
+        vm.etch(address(second), bytes.concat(address(second).code, hex"00"));
+        _handleFailedExecution(_signed(aliceKey, Wallet.Action.Migrate, abi.encode(address(second), bytes(""))));
+        assertEq(_slot(), address(first));
+        vm.prank(bob);
+        a.release(1);
+        _move(aliceKey, address(second));
+    }
+
+    function test_emptyCodeCannotBeListed() public {
+        bytes32[] memory list = new bytes32[](1);
+        list[0] = keccak256("");
+        vm.expectRevert(Wallet.Terms.selector);
+        new Wallet(entryPoint, frameHelper, address(second), list);
+    }
+
+    function test_eventsOnGrantAndEveryClosing() public {
+        PackedUserOperation memory op = _signed(aliceKey, Wallet.Action.Grant, abi.encode(bob, 1 ether, uint48(0), end));
+        bytes32 family = keccak256(
+            address(first) < address(second)
+                ? abi.encode(address(first), address(first).codehash, address(second), address(second).codehash)
+                : abi.encode(address(second), address(second).codehash, address(first), address(first).codehash)
+        );
+        vm.expectEmit(address(a));
+        emit Wallet.Granted(1, bob, 1 ether, 0, end, family);
+        _handle(op);
+        _grant(bob, 1 ether);
+        _grant(bob, 1 ether);
+        vm.expectEmit(address(a));
+        emit Wallet.Closed(1, Wallet.State.Paid);
+        vm.prank(bob);
+        a.claim(1);
+        vm.expectEmit(address(a));
+        emit Wallet.Closed(2, Wallet.State.Released);
+        vm.prank(bob);
+        a.release(2);
+        vm.warp(end);
+        vm.expectEmit(address(a));
+        emit Wallet.Closed(3, Wallet.State.Expired);
+        a.expire(3);
     }
 }

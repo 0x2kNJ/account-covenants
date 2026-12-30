@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 import {IAccount} from "account-abstraction/interfaces/IAccount.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
 import {LeanAccountBase} from "./LeanAccountBase.sol";
 import {V5Keys} from "./V5Keys.sol";
@@ -55,6 +56,10 @@ contract AccountV5 is V5Keys, IAccount {
     );
     address public immutable peer;
     IEntryPoint public immutable entryPoint;
+    /// Code hashes of the proxies this wallet grants rights behind. Written in the constructor, into the storage of the
+    /// implementation, and never again. The deployer has to review every proxy listed: none may let anyone change the
+    /// implementation, or act as the account, except through this code.
+    mapping(bytes32 codeHash => bool) private _proxies;
 
     error Denied();
     error Unbacked();
@@ -69,22 +74,37 @@ contract AccountV5 is V5Keys, IAccount {
     event ControllerChanged(Action indexed action, uint256 nonce, bytes32 acceptance);
     event Paid(address indexed to, uint256 amount);
 
-    constructor(IEntryPoint ep, address helper, address other) LeanAccountBase(helper) {
+    /// @param proxies Code hashes of further proxies. The one the LeanAccount factory of this build installs is always
+    /// listed.
+    constructor(IEntryPoint ep, address helper, address other, bytes32[] memory proxies) LeanAccountBase(helper) {
         require(address(ep).code.length > 0 && other != address(0) && other != address(this), Terms());
         entryPoint = ep;
         peer = other;
+        _proxies[keccak256(type(ERC1967Proxy).runtimeCode)] = true;
+        for (uint256 i; i < proxies.length; ++i) {
+            require(proxies[i] != 0 && proxies[i] != keccak256(""), Terms());
+            _proxies[proxies[i]] = true;
+        }
     }
 
     function _book() private pure returns (Book storage b) {
         bytes32 slot = SLOT;
         assembly ("memory-safe") { b.slot := slot }
     }
+    /// Works behind any proxy, so that an account that moves here is never locked out. Only grants need a listed one.
     modifier guarded() {
         Book storage b = _book();
         require(!b.busy && ERC1967Utils.getImplementation() == IMPLEMENTATION && !_isDelegated(), Denied());
         b.busy = true;
         _;
         b.busy = false;
+    }
+
+    /// Whether this wallet grants rights behind a proxy with this code hash.
+    function acceptsProxy(bytes32 codeHash) public view returns (bool) {
+        return address(this) == IMPLEMENTATION
+            ? _proxies[codeHash]
+            : AccountV5(payable(IMPLEMENTATION)).acceptsProxy(codeHash);
     }
 
     function locked() public view returns (uint256) {
@@ -99,8 +119,12 @@ contract AccountV5 is V5Keys, IAccount {
         return _book().last;
     }
 
+    /// A record outside the current period was left by other code. It cannot be used and is not reported as open.
     function right(uint256 id) external view returns (Right memory) {
-        return _book().rights[id];
+        Book storage b = _book();
+        Right memory r = b.rights[id];
+        if (r.state == State.Open && (b.total == 0 || id < b.start || id > b.last)) r.state = State.Missing;
+        return r;
     }
 
     function history() external view returns (bytes32) {
@@ -140,7 +164,10 @@ contract AccountV5 is V5Keys, IAccount {
         else _change(action, data);
     }
 
+    /// Another proxy may have an administrator, and the key of an EIP-7702 delegated account acts without this code,
+    /// whatever the delegation points to.
     function _grant(bytes calldata data) private {
+        require(bytes3(address(this).code) != 0xef0100 && acceptsProxy(address(this).codehash), Denied());
         (address payable to, uint256 amount, uint48 from, uint48 until) =
             abi.decode(data, (address, uint256, uint48, uint48));
         require(
@@ -247,7 +274,10 @@ contract AccountV5 is V5Keys, IAccount {
 
     function _checkMigration(address target) internal view override {
         Book storage b = _book();
-        if (b.total != 0) require(target == peer && _family() == b.family, NotCompatible());
+        if (b.total != 0) {
+            require(target == peer && _family() == b.family, NotCompatible());
+            require(AccountV5(payable(target)).acceptsProxy(address(this).codehash), NotCompatible());
+        }
     }
 
     function _authorizeMigration() internal override onlySelf {
@@ -292,7 +322,9 @@ contract AccountV5 is V5Keys, IAccount {
 }
 
 contract BatchV5 is AccountV5 {
-    constructor(IEntryPoint ep, address helper, address other) AccountV5(ep, helper, other) {}
+    constructor(IEntryPoint ep, address helper, address other, bytes32[] memory proxies)
+        AccountV5(ep, helper, other, proxies)
+    {}
 
     function maxTransfers() public pure override returns (uint256) {
         return 16;

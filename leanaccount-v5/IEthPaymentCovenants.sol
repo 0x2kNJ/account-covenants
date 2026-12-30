@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-/// @notice Proposed ETH payment profile. Issuance uses the account's own authorization path.
+/// @notice ETH payment rights of V5. This is not the interface of the specification, `IAccountCovenants`.
+/// @dev Issuance uses the account's own authorization path.
 interface IEthPaymentCovenants {
     enum State {
         Missing,
