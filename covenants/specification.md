@@ -24,7 +24,7 @@ A programmable account can enforce a right over assets it keeps. The account hol
 
 ## Specification
 
-The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" in this document are to be interpreted as described in RFC 2119 and RFC 8174. They apply only to accounts claiming support.
+The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" in this document are to be interpreted as described in RFC 2119 and RFC 8174. They apply to accounts claiming support and, where a sentence names the beneficiary, to the beneficiary of a right.
 
 ### Terms
 
@@ -52,7 +52,7 @@ An account whose own code is an [EIP-7702](https://eips.ethereum.org/EIPS/eip-77
 
 An account whose own code is any other delegation indicator MUST return false from `supportsInterface` for `IAccountCovenants` and MUST NOT grant a right, unless it can establish all of the following:
 
-- no original key can send transactions, change the delegation or authorize a transfer of committed assets;
+- no original key can send transactions, change the delegation or authorize a transfer of assets that are committed or that the grant would commit;
 - no code that runs as the account can change the delegation outside the succession policy;
 - the account refuses a grant in any transaction in which its own code has recorded a change of the delegation.
 
@@ -189,11 +189,11 @@ A beneficiary SHOULD NOT give value in the transaction that grants the right. So
 
 **What the account adds.** An account can pledge a position that its token rules do not let it transfer. An escrow could hold such a position only if it had opened it, and been admitted to it, from the start. The account also keeps one list of what it owes across different kinds of right, which an incoming controller can inspect and accept. Several beneficiaries can rank over one position without a separate contract for each combination.
 
-**Delegated accounts.** [EIP-7851](https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7851.md), a draft, adds a second delegation indicator, `0xef0101 || address`. The protocol then rejects transactions and delegation changes signed by the original key, and only code that runs as the account can change the delegation, with the instruction `SETSELFDELEGATE`. The account is held by its code, which is what a covenant needs.
+**Delegated accounts.** [EIP-7851](https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7851.md), a draft, adds a second delegation indicator, `0xef0101 || address`. The protocol then rejects transactions and delegation changes signed by the original key, and only code that runs as the account can change the delegation, with the instruction `SETSELFDELEGATE`. At the protocol level the account is then held by its code.
 
 The conditions on the original key go further than EIP-7851 does, for the reason given under "Original keys" in Security Considerations. The same EIP lets initcode install the indicator, and an account created that way has no original key. An account converted from a key qualifies only for assets that no signature of that key can move.
 
-`SETSELFDELEGATE` takes effect when the transaction or frame ends, and no instruction reveals a pending change. An account can refuse a grant after its own code has recorded one. It cannot see one that earlier code recorded in the same transaction, so the beneficiary has to look again afterwards.
+`SETSELFDELEGATE` takes effect when the transaction, or the top-level frame of a frame transaction, ends, and no instruction reveals a pending change. An account can refuse a grant after its own code has recorded one. It cannot see one that earlier code recorded in the same transaction, so the beneficiary has to look again afterwards.
 
 The Specification states these conditions without the indicator's value or the instruction. A change to the draft would alter how an account meets them and not what they require. Accounts behind proxies do not depend on it.
 
@@ -230,9 +230,9 @@ V5 predates this interface, and the requirements above do not describe it. Toget
 
 ## Security Considerations
 
-**Original keys.** While the original key can send transactions or change the delegation, it can send the committed ETH or replace the code. Neither runs the account's code, so the account cannot refuse. EIP-7851 ends both powers and leaves a third. A token whose `permit` or signed transfer accepts an `ecrecover` signature from the account's address also accepts one from the retired key, and pledged shares then leave without a call to the account. Reserved ETH is exposed in the same way where the native coin has such a token address. The reference test `test_7702_keyMovesSharesByPermit` shows the transfer, for an account that rejects the same signature.
+**Original keys.** While the original key can send transactions or change the delegation, it can send the committed ETH or replace the code. Neither runs the account's code, so the account cannot refuse. EIP-7851 ends both powers and leaves a third. A token whose `permit` or signed transfer accepts an `ecrecover` signature from the account's address also accepts one from the retired key, and pledged shares then leave without a call to the account. Reserved ETH is exposed in the same way where the native coin has such a token address. The reference test `test_7702_keyMovesSharesByPermit` shows the transfer from an account under an EIP-7702 delegation, which rejects the same signature itself. The token makes the same check whichever indicator the account holds.
 
-Two things remove this path. A token can check whether the owner has code and, if so, ask the account through ERC-1271, which the account refuses while a right is open. A chain can restrict `ecrecover`: under [EIP-8151](https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8151.md), a draft, the precompile returns nothing for an address whose code is neither empty nor an EIP-7702 delegation indicator, which includes an account under EIP-7851. A token that recovers signatures in its own code is not covered by that rule. An account without an original key is not exposed. The reference account grants only behind listed proxies, which are deployed contracts.
+Two things remove this path. A token can check whether the owner has code and, if so, ask the account through ERC-1271, which the account refuses while a right is open. A chain can restrict `ecrecover`: under [EIP-8151](https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8151.md), a draft, the precompile returns nothing for an address whose code is neither empty nor an EIP-7702 delegation indicator, which includes an account under EIP-7851. Where [EIP-8565](https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8565.md) is also active, the account can vouch for a signature, and has to refuse that too while a right is open. A token that recovers signatures in its own code is not covered by that rule. An account without an original key is not exposed. The reference account grants only behind listed proxies, which are deployed contracts.
 
 **Code the account can replace itself.** Where an account can change its own delegation or implementation, a single path in its code that reaches the change without the succession policy can end every right. A `DELEGATECALL` to an address chosen by the controller is such a path. The reference account delegates calls only to its implementation, which changes only in `migrate`.
 

@@ -4,7 +4,7 @@
 
 A proposed Ethereum standard for financial rights that an account grants to third parties and cannot discharge alone. The rights stay enforceable when the account's controller, signing keys or wallet code change.
 
-Status: pre-ERC draft with reference implementations. The code has not been audited.
+Status: pre-ERC draft with reference implementations.
 
 ## What a covenant does
 
@@ -81,7 +81,7 @@ python3 leanaccount-v5/break_rules.py
 | V5 on LeanAccount #24, with a local migration hook, 30 December 2026 | 220 passed, 34 of them V5 tests |
 | V5 on LeanAccount #25, 30 December 2026 | 228 passed, 34 of them V5 tests |
 
-The suites include attacks found during review. They are not a security audit.
+The suites include attacks found during review.
 
 ## Scope
 
