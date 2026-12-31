@@ -75,11 +75,11 @@ python3 leanaccount-v5/check_abi.py
 python3 leanaccount-v5/break_rules.py
 ```
 
-| Suite | Result on 30 December 2026 |
+| Suite | Result |
 | --- | --- |
-| Reference account | 97 tests and 5 invariants passed. Each of 109 rules was removed in turn, and a test failed each time. |
-| V5 on LeanAccount #24, with a local migration hook | 220 passed, 34 of them V5 tests |
-| V5 on LeanAccount #25 | 228 passed, 34 of them V5 tests |
+| Reference account, 31 December 2026 | 98 tests and 5 invariants passed. Each of 109 rules was removed in turn, and a test failed each time. |
+| V5 on LeanAccount #24, with a local migration hook, 30 December 2026 | 220 passed, 34 of them V5 tests |
+| V5 on LeanAccount #25, 30 December 2026 | 228 passed, 34 of them V5 tests |
 
 The suites include attacks found during review. They are not a security audit.
 
@@ -88,7 +88,8 @@ The suites include attacks found during review. They are not a security audit.
 - A collateral right commits a quantity of shares. It does not protect their value or guarantee that a vault allows withdrawals.
 - While any right is open, the reference account allows only actions it can check. Generic calls and ERC-1271 signatures, including swaps, votes and logins, resume once every right has closed.
 - Token approvals given before a grant, by the signer, earlier code or the proxy's constructor, can still move pledged tokens. The account cannot list them. Check them before accepting a right.
-- The guarantee requires code that cannot be bypassed. This excludes an EIP-7702 account whose original key still works, and a proxy with its own administrator. Neither implementation grants a right to an account that it finds to be either. Each grants only behind proxies that its deployer has reviewed and listed.
+- The account's code holds the covenant, so nothing may act for the account without running that code. This excludes an EIP-7702 account, whose original key still works, and a proxy with its own administrator. Each implementation grants only behind proxies that its deployer has reviewed and listed, and never for an EIP-7702 account.
+- A key that can no longer send transactions can still sign a token permit. The [specification](covenants/specification.md#eligibility) states when an account under another form of delegation, such as the one drafted in EIP-7851, qualifies.
 - V5 covers native ETH, without a duration limit or settlement. It is not PACE compliant.
 
 ## Contributing
