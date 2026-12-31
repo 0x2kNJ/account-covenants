@@ -101,7 +101,7 @@ The most useful contributions are an implementation in another wallet, a kind of
 LeanAccount is maintained separately, and this repository is not part of it.
 
 - [Commitments and account migration, issue #4](https://github.com/kassandraoftroy/lean-account/issues/4#issuecomment-7919688745)
-- [Proposed migration policy hook, PR #25](https://github.com/kassandraoftroy/lean-account/pull/25), closed on 24 December 2026 without being merged. V5 is tested on its commit `6c262deb`.
+- [Proposed migration policy hook, PR #25](https://github.com/kassandraoftroy/lean-account/pull/25). V5 is tested on its commit `6c262deb`.
 
 ## License
 

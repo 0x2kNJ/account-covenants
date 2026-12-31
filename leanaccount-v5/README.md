@@ -45,7 +45,7 @@ No tests failed or were skipped in these four final runs. The #25 overload run i
 
 Review found that code used before V5 could leave a hidden right in storage and later use it to lower the reserve. V5 now accepts only IDs from the current period, which starts when the first right is granted with none open. `right` reports an open record outside that period as missing. Before each further grant V5 checks its recorded total against the open rights. That check reads every right granted in the period, so its cost grows with their number.
 
-#25 later moved to `075407dd` and was closed on 24 December 2026 without being merged. With the destination-only hook, an earlier version of these files passed on that commit, 215 tests in the full suite. The pins above stay in place for reproduction.
+#25 later moved to `075407dd`. With the destination-only hook, an earlier version of these files passed on that commit, 215 tests in the full suite. The pins above stay in place for reproduction.
 
 V5 grants rights only behind a proxy on a list fixed at deployment. The proxy that the LeanAccount factory of the same build installs is always on it. The deployer can add others, and has to confirm that none lets anyone change the implementation, or act as the account, except through the wallet's own code. V5 never grants for a proxy with an administrator that is not listed, or for an EIP-7702 account, including one delegated to a forwarder. Behind an unlisted proxy it still pays and migrates. A migration with a right open needs a peer that lists the proxy too.
 
