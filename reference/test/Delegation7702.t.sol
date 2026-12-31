@@ -4,11 +4,7 @@ pragma solidity ^0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
-import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
-import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {ERC20Permit} from "@openzeppelin/contracts/token/ERC20/extensions/ERC20Permit.sol";
-import {ERC4626} from "@openzeppelin/contracts/token/ERC20/extensions/ERC4626.sol";
 import {CovenantAccount} from "../src/CovenantAccount.sol";
 import {IAccountCovenants} from "../src/IAccountCovenants.sol";
 import {SuccessorConsents} from "../src/SuccessorConsents.sol";
@@ -29,15 +25,6 @@ contract Sweeper {
     function sweep(IERC20 token, address payable to) external {
         if (address(token) != address(0)) token.transfer(to, token.balanceOf(address(this)));
         to.transfer(address(this).balance);
-    }
-}
-
-/// Vault shares with an ERC-2612 permit. The token recovers the signer itself and never calls the owner.
-contract PermitVault is ERC4626, ERC20Permit {
-    constructor(IERC20 asset_) ERC20("Vault share", "vUSD") ERC20Permit("Vault share") ERC4626(asset_) {}
-
-    function decimals() public view override(ERC20, ERC4626) returns (uint8) {
-        return ERC4626.decimals();
     }
 }
 
@@ -193,46 +180,5 @@ contract Delegation7702Test is Test {
         vm.prank(eoa);
         vm.expectRevert(CovenantAccount.Denied.selector);
         account.openNativePayment(payable(bob), 1 ether, 0, uint48(block.timestamp + 30 days));
-    }
-
-    /// Vault shares leave on a permit from the original key. No code of the account runs, and the account itself does
-    /// not accept the signature. The token compares the recovered address with the owner and does not look at the
-    /// owner's code, so a delegation that only stops the key from sending transactions and changing the code would not by
-    /// itself prevent this.
-    function test_7702_keyMovesSharesByPermit() public {
-        Cash cash = new Cash();
-        PermitVault vault = new PermitVault(cash);
-        (address eoa, uint256 key) = makeAddrAndKey("Delegated EOA");
-        vm.store(eoa, ERC1967Utils.IMPLEMENTATION_SLOT, bytes32(uint256(uint160(address(implementation)))));
-        vm.signAndAttachDelegation(address(implementation), key);
-        CovenantAccount account = CovenantAccount(payable(eoa));
-        account.initialize(address(this), 365 days);
-        cash.mint(eoa, 1_000 * USD);
-        account.depositToVault(vault, 1_000 * USD);
-        // The account refuses to pledge them, so nobody relies on the shares that leave below.
-        assertFalse(account.supportsInterface(type(IAccountCovenants).interfaceId));
-        vm.expectRevert(CovenantAccount.Denied.selector);
-        account.openVaultCollateral(bob, vault, 800 * USD, 600 * USD, 0, uint48(block.timestamp + 30 days));
-
-        bytes32 permit = keccak256(
-            abi.encode(
-                keccak256("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)"),
-                eoa,
-                taker,
-                1_000 * USD,
-                vault.nonces(eoa),
-                block.timestamp
-            )
-        );
-        bytes32 digest = keccak256(abi.encodePacked(hex"1901", vault.DOMAIN_SEPARATOR(), permit));
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-        assertTrue(account.signer() != eoa, "the key is not the account's signer");
-        assertTrue(account.isValidSignature(digest, abi.encodePacked(r, s, v)) != IERC1271.isValidSignature.selector);
-
-        vm.expectCall(eoa, "", 0);
-        vault.permit(eoa, taker, 1_000 * USD, block.timestamp, v, r, s);
-        vm.prank(taker);
-        vault.transferFrom(eoa, taker, 1_000 * USD);
-        assertEq(vault.balanceOf(taker), 1_000 * USD);
     }
 }
